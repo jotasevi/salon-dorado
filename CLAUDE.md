@@ -24,6 +24,8 @@ Idioma de la interfaz y de las respuestas: **español rioplatense**. El usuario 
 - No puede haber dos eventos el mismo día. Estados: reservado (rojo), pendiente con vencimiento (amarillo), cancelado (libera la fecha).
 - Extras: catálogo con precio y costo. Al agregarlos a un evento se copian (se pueden editar para combos u obsequios). **El costo nunca se muestra en la impresión para el cliente.**
 - Impresión del estado de cuenta: hoja en blanco con el logo, sin costos internos.
+- **De quién es la plata**: los cubiertos y el catering (fondue, barra…) son de **Anibal** (el papá de Juan); los extras, de **Juan**. Cada extra (y cada ítem del catálogo) tiene `de: 'juan' | 'catering'` (`deExtra`; si falta, se adivina por el nombre con `RX_CATERING`, y si no, `juan`). El evento muestra los extras en dos tablas y el cuadro "¿De quién es la plata?"; Métricas separa cobrado cubiertos / catering / extras. El IVA va aparte.
+- **Pago a cuenta del total de extras**: `e.pagosExtras = [{ id, fecha, monto, medio, medios?, nota, de }]`, sin elegir extra. `calcExtras` lo reparte entre los extras del mismo dueño en orden (`aCuenta` por línea) y devuelve `grupos.{juan,catering}` y `pendiente` (suma de saldos positivos por dueño). Todos los cobros de extras (por línea y a cuenta) salen de `cobrosExtras(e)`.
 
 ## Al hacer cambios
 - Mantener todo sin dependencias ni paso de build.

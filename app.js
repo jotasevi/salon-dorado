@@ -466,20 +466,43 @@ function calcCuenta(e, hoy = todayISO()) {
   };
 }
 
+/* de quién es la plata de cada extra: 'juan' (extras, le corresponde a Juan) o 'catering' (fondue, barra…, va con el catering = Anibal).
+   Los cubiertos siempre son de Anibal. Si una línea vieja no tiene "de", se adivina por el nombre. */
+const DUENOS = { juan: 'Juan', catering: 'Anibal' };
+const DUENO_LARGO = { juan: 'Extras · Juan', catering: 'Catering · Anibal' };
+const DUENO_OPC = [['juan', 'Juan (extras)'], ['catering', 'Anibal (va con el catering: fondue, barra…)']];
+const RX_CATERING = /fondue|fondeu|fonde|barra|catering|tragos|cocktail|coctel|mesa dulce|candy|pizza|food ?truck|cafeter/i;
+const deExtra = l => l && (l.de === 'juan' || l.de === 'catering') ? l.de : RX_CATERING.test((l && l.nombre) || '') ? 'catering' : 'juan';
 function calcExtras(e) {
   const lines = (e.extras || []).map(x => {
     const cant = num(x.cantidad) || 1;
     const total = x.regalo ? 0 : Math.round(num(x.precio) * cant);
-    const pagado = sum(x.pagos || [], p => p.monto);
+    const directo = sum(x.pagos || [], p => p.monto);
     const costo = Math.round(num(x.costo) * cant);
-    return { ...x, cant, total, pagado, saldo: total - pagado, costoTotal: costo };
+    return { ...x, de: deExtra(x), cant, total, directo, aCuenta: 0, pagado: directo, saldo: total - directo, costoTotal: costo };
   });
+  // pagos a cuenta del total (no de un extra puntual): se reparten entre los extras del mismo dueño, en orden
+  const pagosCuenta = (e.pagosExtras || []).map(p => ({ ...p, de: p.de === 'catering' ? 'catering' : 'juan' }));
+  const grupos = {};
+  ['juan', 'catering'].forEach(g => {
+    const ls = lines.filter(l => l.de === g), cuenta = sum(pagosCuenta.filter(p => p.de === g), p => p.monto);
+    let resto = cuenta;
+    ls.forEach(l => { const t = Math.max(0, Math.min(resto, l.saldo)); if (t) { l.aCuenta = t; l.pagado += t; l.saldo -= t; resto -= t; } });
+    const total = sum(ls, l => l.total), pagado = sum(ls, l => l.directo) + cuenta;
+    grupos[g] = { total, pagado, cuenta, saldo: total - pagado, costo: sum(ls, l => l.costoTotal), n: ls.length };
+  });
+  const total = sum(lines, l => l.total), pagado = grupos.juan.pagado + grupos.catering.pagado;
   return {
-    lines,
-    total: sum(lines, l => l.total), pagado: sum(lines, l => l.pagado), saldo: sum(lines, l => l.saldo),
+    lines, grupos, pagosCuenta,
+    total, pagado, saldo: total - pagado, pendiente: Math.max(0, grupos.juan.saldo) + Math.max(0, grupos.catering.saldo),
     costo: sum(lines, l => l.costoTotal), sinContratar: lines.filter(l => !l.contratado).length,
   };
 }
+// todos los cobros de extras de un evento (de cada extra y a cuenta del total), con su dueño
+const cobrosExtras = e => [
+  ...(e.extras || []).flatMap(l => (l.pagos || []).map(p => ({ ...p, de: deExtra(l), concepto: 'Extra: ' + (l.nombre || '') }))),
+  ...(e.pagosExtras || []).map(p => ({ ...p, de: p.de === 'catering' ? 'catering' : 'juan', concepto: p.de === 'catering' ? 'Catering a cuenta' : 'Extras a cuenta' })),
+];
 
 /* medios de pago: un pago puede combinar dos medios (p.medios = [{medio, monto}, {medio, monto}]) */
 const medioTxt = p => (p.medios && p.medios.length > 1) ? p.medios.map(x => `${x.medio || '—'} ${fmt$(x.monto)}`).join(' + ') : (p.medio || '');
@@ -514,7 +537,7 @@ function leerMedios(d) {
 /* resumen de un evento para listados */
 function resumenEv(e) {
   const k = calcCuenta(e), x = calcExtras(e);
-  return { k, x, pendiente: k.montoPendiente + k.ivaPendiente + Math.max(0, x.saldo) };
+  return { k, x, pendiente: k.montoPendiente + k.ivaPendiente + x.pendiente };
 }
 
 /* ====== interfaz: router, layout, formularios ====== */
@@ -978,7 +1001,7 @@ VIEWS.inicio = () => {
       ${tomadosVer.length ? `<ul class="list-clean">${tomadosVer.map(e => `<li data-go="evento/${e.id}" style="cursor:pointer"><div><b>${fmtDL(e.fecha)}</b> · ${esc(tituloEv(e))}<div class="small muted">${esc(nombreCli(cli(e.clienteId)))} · contrató el ${fmtD(e.fechaContratacion)}</div></div>${badgeEstado(e)}</li>`).join('')}</ul>` : '<p class="muted">No se tomaron eventos ese mes.</p>'}
     </div>
     <div class="panel"><div class="panel-h"><h2>Próximos eventos</h2><a href="#/calendario">Ver calendario</a></div>
-      ${proximos.length ? `<ul class="list-clean">${proximos.map(e => { const r = resumenEv(e); return `<li data-go="evento/${e.id}" style="cursor:pointer"><div><b>${fmtDL(e.fecha)}</b> · ${esc(tituloEv(e))}<div class="small muted">${esc(nombreCli(cli(e.clienteId)))} · faltan ${daysBetween(hoy, e.fecha)} días</div></div><div class="right small">${r.k.pendientes > 0 ? `${fmtN(r.k.pendientes)} cub. pend.` : '<span class="badge b-ok">Cubiertos al día</span>'}${r.x.saldo > 0 ? `<br>Extras: ${fmt$(r.x.saldo)}` : ''}</div></li>`; }).join('')}</ul>` : '<p class="muted">No hay eventos en los próximos 60 días.</p>'}
+      ${proximos.length ? `<ul class="list-clean">${proximos.map(e => { const r = resumenEv(e); return `<li data-go="evento/${e.id}" style="cursor:pointer"><div><b>${fmtDL(e.fecha)}</b> · ${esc(tituloEv(e))}<div class="small muted">${esc(nombreCli(cli(e.clienteId)))} · faltan ${daysBetween(hoy, e.fecha)} días</div></div><div class="right small">${r.k.pendientes > 0 ? `${fmtN(r.k.pendientes)} cub. pend.` : '<span class="badge b-ok">Cubiertos al día</span>'}${r.x.pendiente > 0 ? `<br>Extras: ${fmt$(r.x.pendiente)}` : ''}</div></li>`; }).join('')}</ul>` : '<p class="muted">No hay eventos en los próximos 60 días.</p>'}
     </div>
     <div class="panel"><div class="panel-h"><h2>Pendientes de reserva</h2></div>
       ${pend.length ? `<ul class="list-clean">${pend.map(e => { const v = e.vencePendiente; const venc = v && v < hoy; return `<li data-go="evento/${e.id}" style="cursor:pointer"><div><b>${fmtD(e.fecha)}</b> · ${esc(nombreCli(cli(e.clienteId)))}<div class="small muted">${esc(tipoEv(e))}</div></div><div class="small ${venc ? '' : 'muted'}">${v ? (venc ? `<span class="badge b-bad">Venció ${fmtD(v)}</span>` : `Vence ${fmtD(v)}`) : ''}</div></li>`; }).join('')}</ul>` : '<p class="muted">Nada pendiente.</p>'}
@@ -1403,23 +1426,37 @@ VIEWS.evento = id => {
     </tbody></table></div>
   </div>
 
-  <div class="panel"><div class="panel-h"><h2>Extras</h2><button class="btn-primary" id="addExtra">+ Agregar extra</button></div>
-    ${x.lines.length ? `<div class="tbl-wrap"><table><thead><tr><th>Extra</th><th class="num">Cant.</th><th class="num">Precio</th><th class="num">Total</th><th class="num">Pagado</th><th class="num">Saldo</th><th class="num" title="Solo interno: no sale en la impresión">Costo (interno)</th><th class="center">Proveedor contratado</th><th></th></tr></thead><tbody>
-      ${x.lines.map(l => `<tr><td>${esc(l.nombre)}${l.regalo ? ' <span class="badge b-ok">Obsequio</span>' : ''}${l.proveedor ? `<div class="small muted">Proveedor: ${esc(l.proveedor)}</div>` : ''}${l.nota ? `<div class="small muted">${esc(l.nota)}</div>` : ''}</td>
-        <td class="num">${l.cant}</td><td class="num">${fmt$(l.precio)}</td><td class="num">${l.regalo ? '—' : fmt$(l.total)}</td><td class="num">${fmt$(l.pagado)}</td><td class="num">${l.saldo > 0 ? `<b>${fmt$(l.saldo)}</b>` : fmt$(l.saldo)}</td>
+  <div class="panel"><div class="panel-h"><h2>Extras</h2><div style="display:flex;gap:6px;flex-wrap:wrap"><button class="btn-primary" id="addExtra">+ Agregar extra</button>${x.lines.length ? '<button id="pagoCuenta" title="Un pago a cuenta del total de los extras, sin elegir extra por extra">+ Pago a cuenta del total</button>' : ''}</div></div>
+    ${x.lines.length ? ['juan', 'catering'].filter(g => x.grupos[g].n || x.grupos[g].cuenta).map(g => { const G = x.grupos[g], ls = x.lines.filter(l => l.de === g), pc = x.pagosCuenta.map((p, i) => ({ ...p, i })).filter(p => p.de === g);
+      return `<h3 style="margin:10px 0 4px">${DUENO_LARGO[g]}</h3><div class="tbl-wrap"><table><thead><tr><th>Extra</th><th class="num">Cant.</th><th class="num">Precio</th><th class="num">Total</th><th class="num">Pagado</th><th class="num">Saldo</th><th class="num" title="Solo interno: no sale en la impresión">Costo (interno)</th><th class="center">Proveedor contratado</th><th></th></tr></thead><tbody>
+      ${ls.map(l => `<tr><td>${esc(l.nombre)}${l.regalo ? ' <span class="badge b-ok">Obsequio</span>' : ''}${l.proveedor ? `<div class="small muted">Proveedor: ${esc(l.proveedor)}</div>` : ''}${l.nota ? `<div class="small muted">${esc(l.nota)}</div>` : ''}</td>
+        <td class="num">${l.cant}</td><td class="num">${fmt$(l.precio)}</td><td class="num">${l.regalo ? '—' : fmt$(l.total)}</td><td class="num">${fmt$(l.pagado)}${l.aCuenta ? `<div class="small muted" title="Parte de los pagos a cuenta del total">${fmt$(l.aCuenta)} a cuenta</div>` : ''}</td><td class="num">${l.saldo > 0 ? `<b>${fmt$(l.saldo)}</b>` : fmt$(l.saldo)}</td>
         <td class="num muted">${l.costo !== null && l.costo !== undefined && l.costo !== '' ? fmt$(l.costoTotal) : '—'}</td>
         <td class="center"><input type="checkbox" data-contr="${l.id}" ${l.contratado ? 'checked' : ''}></td>
         <td class="right nowrap"><button class="btn-sm" data-xpago="${l.id}">+ Pago</button> <button class="btn-sm" data-xed="${l.id}">Editar</button></td></tr>`).join('')}
-      </tbody><tfoot><tr><td colspan="3">Total extras</td><td class="num">${fmt$(x.total)}</td><td class="num">${fmt$(x.pagado)}</td><td class="num">${fmt$(x.saldo)}</td><td class="num muted">${fmt$(x.costo)}</td><td colspan="2" class="small muted">Margen ${fmt$(x.total - x.costo)}</td></tr></tfoot></table></div>`
+      ${pc.map(p => `<tr class="pago-cuenta"><td colspan="4"><span class="badge b-ok">Pago a cuenta del total</span> ${fmtD(p.fecha)}${medioTxt(p) ? ` · <span class="small">${esc(medioTxt(p))}</span>` : ''}${p.nota ? `<div class="small muted">${esc(p.nota)}</div>` : ''}</td><td class="num">${fmt$(p.monto)}</td><td colspan="3"></td><td class="right"><button class="btn-sm btn-danger" data-delcuenta="${p.i}">Quitar</button></td></tr>`).join('')}
+      </tbody><tfoot><tr><td colspan="3">Total ${g === 'catering' ? 'catering' : 'extras'} (${DUENOS[g]})</td><td class="num">${fmt$(G.total)}</td><td class="num">${fmt$(G.pagado)}</td><td class="num">${G.saldo < 0 ? `<span title="Pagó de más">${fmt$(G.saldo)} (a favor)</span>` : fmt$(G.saldo)}</td><td class="num muted">${fmt$(G.costo)}</td><td colspan="2" class="small muted">Margen ${fmt$(G.total - G.costo)}</td></tr></tfoot></table></div>`; }).join('')
       : '<p class="muted">Sin extras contratados.</p>'}
+    ${x.lines.length ? '<p class="small muted" style="margin:8px 0 0">Podés cobrar extra por extra (<b>+ Pago</b>) o anotar un <b>pago a cuenta del total</b>: se reparte solo entre los extras, en orden.</p>' : ''}
   </div>
 
   <div class="panel"><div class="panel-h"><h2>Total pendiente del cliente</h2></div>
     <div class="cards"><div class="card"><div class="k">Cubiertos (al valor de hoy)</div><div class="v">${fmt$(k.montoPendiente)}</div></div>
     ${k.ivaOn ? `<div class="card"><div class="k">IVA</div><div class="v">${fmt$(k.ivaPendiente)}</div></div>` : ''}
-    <div class="card"><div class="k">Extras</div><div class="v">${fmt$(Math.max(0, x.saldo))}</div></div>
-    <div class="card bad"><div class="k">Total</div><div class="v">${fmt$(k.montoPendiente + k.ivaPendiente + Math.max(0, x.saldo))}</div></div></div>
+    <div class="card"><div class="k">Extras</div><div class="v">${fmt$(x.pendiente)}</div></div>
+    <div class="card bad"><div class="k">Total</div><div class="v">${fmt$(k.montoPendiente + k.ivaPendiente + x.pendiente)}</div></div></div>
     ${k.aFavor > 0 ? `<p class="small">A favor del cliente en cubiertos: <b>${fmt$(k.aFavor)}</b>.</p>` : ''}
+  </div>
+
+  <div class="panel"><div class="panel-h"><h2>¿De quién es la plata?</h2></div>
+    <p class="small muted" style="margin-top:-4px">Los cubiertos y el catering (fondue, barra…) son de <b>Anibal</b>; los extras, de <b>Juan</b>. A qué lado va cada extra se elige en <b>Editar</b>.${k.ivaOn ? ' El IVA va aparte.' : ''}</p>
+    <div class="tbl-wrap"><table><thead><tr><th></th><th class="num">Cobrado</th><th class="num">Falta cobrar</th></tr></thead><tbody>
+      <tr><td>Cubiertos</td><td class="num">${fmt$(k.montoCub)}</td><td class="num">${fmt$(k.montoPendiente)}</td></tr>
+      <tr><td>Catering</td><td class="num">${fmt$(x.grupos.catering.pagado)}</td><td class="num">${fmt$(Math.max(0, x.grupos.catering.saldo))}</td></tr>
+      <tr style="font-weight:700"><td>Anibal (cubiertos + catering)</td><td class="num">${fmt$(k.montoCub + x.grupos.catering.pagado)}</td><td class="num">${fmt$(k.montoPendiente + Math.max(0, x.grupos.catering.saldo))}</td></tr>
+      <tr style="font-weight:700"><td>Juan (extras)</td><td class="num">${fmt$(x.grupos.juan.pagado)}</td><td class="num">${fmt$(Math.max(0, x.grupos.juan.saldo))}</td></tr>
+      ${k.ivaOn ? `<tr class="muted"><td>IVA</td><td class="num">${fmt$(k.montoIva)}</td><td class="num">${fmt$(k.ivaPendiente)}</td></tr>` : ''}
+    </tbody></table></div>
   </div>`;
 };
 
@@ -1438,6 +1475,8 @@ VIEWS.evento.after = id => {
   $('#addExtra').onclick = () => formExtra(id);
   $$('[data-xed]').forEach(b => b.onclick = () => formExtra(id, b.dataset.xed));
   $$('[data-xpago]').forEach(b => b.onclick = () => formPagoExtra(id, b.dataset.xpago));
+  if ($('#pagoCuenta')) $('#pagoCuenta').onclick = () => formPagoCuentaExtras(id);
+  $$('[data-delcuenta]').forEach(b => b.onclick = () => confirmar('¿Quitar este pago a cuenta del total de los extras?', () => { const E = clean(ev(id)); E.pagosExtras = (E.pagosExtras || []).filter((_, i) => i !== +b.dataset.delcuenta); DB.save('eventos', E); }));
   $$('[data-contr]').forEach(b => b.onchange = () => { const E = clean(ev(id)); const l = E.extras.find(z => z.id === b.dataset.contr); l.contratado = b.checked; DB.save('eventos', E); });
   $$('[data-aj]').forEach(b => b.onchange = () => { const E = clean(ev(id)); E.cuenta = getCuenta(E); E.cuenta.ajustes[b.dataset.aj] = { ...(E.cuenta.ajustes[b.dataset.aj] || {}), aplica: b.checked }; DB.save('eventos', E); });
   $$('[data-quitaesp]').forEach(b => b.onclick = () => confirmar('¿Quitar el precio especial de ' + fmtYM(b.dataset.quitaesp) + '? El cubierto vuelve al valor calculado por IPC (los pagos ya hechos no cambian).', () => updCuenta(id, k2 => { const a = { ...(k2.ajustes[b.dataset.quitaesp] || {}) }; delete a.valorFijo; delete a.motivo; delete a.pagoId; k2.ajustes[b.dataset.quitaesp] = a; })));
@@ -1586,22 +1625,25 @@ function formExtra(id, xid) {
   const pagosHtml = () => pagos.length ? `<table><thead><tr><th>Fecha</th><th class="num">Monto</th><th>Medio</th><th></th></tr></thead><tbody>${pagos.map((p, i) => `<tr><td>${fmtD(p.fecha)}</td><td class="num">${fmt$(p.monto)}</td><td class="small">${esc(medioTxt(p))}</td><td class="right"><button type="button" class="btn-sm btn-danger" data-delp="${i}">Quitar</button></td></tr>`).join('')}</tbody></table>` : '<span class="muted small">Sin pagos.</span>';
   modal({
     title: xid ? 'Editar extra' : 'Agregar extra',
-    body: (xid ? '' : F.sel('catId', 'Del catálogo', [['', '— Extra personalizado / combo —'], ...cat.map(z => [z.id, `${z.nombre} · ${fmt$(z.precio)}`])], '', 'full id="xCat"')) +
-      F.text('nombre', 'Descripción (la ve el cliente)', l.nombre, 'full id="xNom"') + F.num('cantidad', 'Cantidad', l.cantidad) + F.num('precio', 'Precio unitario que se cobra (ARS)', l.precio, 'id="xPre"') +
+    body: (xid ? '' : F.sel('catId', 'Del catálogo', [['', '✏️ Otro extra (lo escribís vos) / combo'], ...cat.map(z => [z.id, `${z.nombre} · ${fmt$(z.precio)}`])], '', 'full id="xCat"')) +
+      F.text('nombre', 'Descripción (la ve el cliente)', l.nombre, 'full id="xNom" placeholder="Ej.: Fondue de chocolate, Barra de tragos, Combo…"') + F.sel('de', '¿A quién le corresponde la plata?', DUENO_OPC, xid ? deExtra(l) : 'juan', 'full id="xDe"') + F.num('cantidad', 'Cantidad', l.cantidad) + F.num('precio', 'Precio unitario que se cobra (ARS)', l.precio, 'id="xPre"') +
       F.num('costo', 'Costo unitario (interno, no se imprime)', l.costo, 'id="xCos"') + F.text('proveedor', 'Proveedor', l.proveedor) +
       F.chk('regalo', 'Obsequio (sin cargo para el cliente)', l.regalo) + F.chk('contratado', 'Ya contraté al proveedor', l.contratado) + F.area('nota', 'Nota', l.nota) +
       (xid ? F.sep('Pagos de este extra') + `<div class="full" id="xPagos">${pagosHtml()}</div>` : F.sep('Pago inicial (opcional)') + F.num('pMonto', 'Monto pagado ahora', '') + F.date('pFecha', 'Fecha', todayISO())),
     danger: xid ? { label: 'Quitar extra', confirm: '¿Quitar este extra del evento?', fn: () => { const E = clean(ev(id)); E.extras = E.extras.filter(z => z.id !== xid); DB.save('eventos', E); } } : null,
     onOpen: form => {
       const s = $('#xCat', form);
-      if (s) s.onchange = () => { const z = S.extrasCat[s.value]; if (!z) return; $('#xNom', form).value = z.nombre; $('#xPre', form).value = z.precio ?? ''; $('#xCos', form).value = z.costo ?? ''; };
+      let deTocado = !!xid;
+      $('#xDe', form).onchange = () => { deTocado = true; };
+      if (s) s.onchange = () => { const z = S.extrasCat[s.value]; if (!z) return; $('#xNom', form).value = z.nombre; $('#xPre', form).value = z.precio ?? ''; $('#xCos', form).value = z.costo ?? ''; if (!deTocado) $('#xDe', form).value = deExtra(z); };
+      $('#xNom', form).addEventListener('change', () => { if (!deTocado) $('#xDe', form).value = deExtra({ nombre: $('#xNom', form).value }); });
       const bind = () => $$('[data-delp]', form).forEach(b => b.onclick = () => { pagos.splice(+b.dataset.delp, 1); $('#xPagos', form).innerHTML = pagosHtml(); bind(); });
       if (xid) bind();
     },
     onSubmit: d => {
       if (!d.nombre) { toast('Falta la descripción.'); return false; }
       const E = clean(ev(id)); E.extras = E.extras || [];
-      const obj = { ...(l.id ? l : {}), id: xid || uid(), catId: l.catId || d.catId || '', nombre: d.nombre, cantidad: num(d.cantidad) || 1, precio: num(d.precio), costo: numOrNull(d.costo), proveedor: d.proveedor, regalo: d.regalo, contratado: d.contratado, nota: d.nota, pagos: xid ? pagos : (num(d.pMonto) ? [{ fecha: d.pFecha || todayISO(), monto: num(d.pMonto), medio: '' }] : []) };
+      const obj = { ...(l.id ? l : {}), id: xid || uid(), catId: l.catId || d.catId || '', nombre: d.nombre, de: d.de === 'catering' ? 'catering' : 'juan', cantidad: num(d.cantidad) || 1, precio: num(d.precio), costo: numOrNull(d.costo), proveedor: d.proveedor, regalo: d.regalo, contratado: d.contratado, nota: d.nota, pagos: xid ? pagos : (num(d.pMonto) ? [{ fecha: d.pFecha || todayISO(), monto: num(d.pMonto), medio: '' }] : []) };
       if (xid) E.extras = E.extras.map(z => z.id === xid ? obj : z); else E.extras.push(obj);
       DB.save('eventos', E);
     },
@@ -1615,6 +1657,27 @@ function formPagoExtra(id, xid) {
     body: F.date('fecha', 'Fecha', todayISO()) + F.text('nota', 'Nota', '') + camposMedios({ medio: 'Transferencia', monto: l.saldo > 0 ? l.saldo : '' }, `Monto (saldo ${fmt$(l.saldo)})`),
     onOpen: form => bindMedios(form),
     onSubmit: d => { const mp = leerMedios(d); if (!mp.monto) { toast('Falta el monto.'); return false; } const E = clean(ev(id)); const z = E.extras.find(q => q.id === xid); const pg = { fecha: d.fecha, monto: mp.monto, medio: mp.medio, nota: d.nota }; if (mp.medios) pg.medios = mp.medios; z.pagos = [...(z.pagos || []), pg]; DB.save('eventos', E); },
+  });
+}
+
+// un pago a cuenta del total de los extras (de Juan o del catering), sin elegir extra por extra
+function formPagoCuentaExtras(id) {
+  const e = ev(id), x = calcExtras(e), hay = ['juan', 'catering'].filter(g => x.grupos[g].n);
+  const def = hay.length === 1 ? hay[0] : x.grupos.juan.saldo > 0 ? 'juan' : 'catering';
+  const saldoTxt = g => `${DUENO_OPC.find(o => o[0] === g)[1]} · saldo ${fmt$(Math.max(0, x.grupos[g].saldo))}`;
+  modal({
+    title: 'Pago a cuenta del total de extras',
+    body: F.hint('Anotá lo que pagó para los extras en general. Se va descontando del total y se reparte solo entre los extras, en orden.') +
+      (hay.length > 1 ? F.sel('de', '¿Para qué es?', hay.map(g => [g, saldoTxt(g)]), def, 'full id="pcDe"') : `<input type="hidden" name="de" value="${def}"><div class="full small">${esc(saldoTxt(def))}</div>`) +
+      F.date('fecha', 'Fecha', todayISO()) + F.text('nota', 'Nota', '') + camposMedios({ medio: 'Transferencia', monto: x.grupos[def].saldo > 0 ? x.grupos[def].saldo : '' }, 'Monto'),
+    onOpen: form => bindMedios(form),
+    onSubmit: d => {
+      const mp = leerMedios(d); if (!mp.monto) { toast('Falta el monto.'); return false; }
+      const E = clean(ev(id)); const pg = { id: uid(), fecha: d.fecha || todayISO(), monto: mp.monto, medio: mp.medio, nota: d.nota, de: d.de === 'catering' ? 'catering' : 'juan' };
+      if (mp.medios) pg.medios = mp.medios;
+      E.pagosExtras = [...(E.pagosExtras || []), pg]; DB.save('eventos', E);
+      toast('Pago a cuenta anotado.');
+    },
   });
 }
 
@@ -1644,7 +1707,7 @@ VIEWS.extras = () => {
   const grupos = [...new Set(list.map(z => z.grupo || 'Otros'))];
   return `<div class="top"><h1>Catálogo de extras</h1><div class="actions"><button class="btn-primary" id="nuevoX">+ Nuevo extra</button></div></div>
   <div class="panel"><p class="small muted" style="margin-top:0">Precios de lista y costo de referencia. Cuando agregás un extra a un evento se copian estos valores y los podés cambiar ahí (combos, atenciones). Cambiar el catálogo no modifica las cuentas ya cargadas.</p>
-  ${grupos.map(g => `<h3 style="margin-top:14px">${esc(g)}</h3><table><thead><tr><th>Extra</th><th class="num">Precio</th><th class="num">Costo</th><th class="num">Margen</th><th></th></tr></thead><tbody>${list.filter(z => (z.grupo || 'Otros') === g).map(z => `<tr class="${z.activo === false ? 'past' : ''}"><td>${esc(z.nombre)}${z.activo === false ? ' <span class="badge b-cancelado">no se ofrece</span>' : ''}${z.desc ? `<div class="small muted">${esc(z.desc)}</div>` : ''}</td><td class="num">${fmt$(z.precio)}</td><td class="num">${z.costo === null || z.costo === undefined || z.costo === '' ? '<span class="muted">—</span>' : fmt$(z.costo)}</td><td class="num">${z.costo === null || z.costo === undefined || z.costo === '' ? '' : fmt$(num(z.precio) - num(z.costo))}</td><td class="right"><button class="btn-sm" data-xc="${z.id}">Editar</button></td></tr>`).join('')}</tbody></table>`).join('')}
+  ${grupos.map(g => `<h3 style="margin-top:14px">${esc(g)}</h3><table><thead><tr><th>Extra</th><th class="num">Precio</th><th class="num">Costo</th><th class="num">Margen</th><th></th></tr></thead><tbody>${list.filter(z => (z.grupo || 'Otros') === g).map(z => `<tr class="${z.activo === false ? 'past' : ''}"><td>${esc(z.nombre)}${deExtra(z) === 'catering' ? ' <span class="badge b-warn">catering · Anibal</span>' : ''}${z.activo === false ? ' <span class="badge b-cancelado">no se ofrece</span>' : ''}${z.desc ? `<div class="small muted">${esc(z.desc)}</div>` : ''}</td><td class="num">${fmt$(z.precio)}</td><td class="num">${z.costo === null || z.costo === undefined || z.costo === '' ? '<span class="muted">—</span>' : fmt$(z.costo)}</td><td class="num">${z.costo === null || z.costo === undefined || z.costo === '' ? '' : fmt$(num(z.precio) - num(z.costo))}</td><td class="right"><button class="btn-sm" data-xc="${z.id}">Editar</button></td></tr>`).join('')}</tbody></table>`).join('')}
   </div>`;
 };
 VIEWS.extras.after = () => { $('#nuevoX').onclick = () => formCat(); $$('[data-xc]').forEach(b => b.onclick = () => formCat(b.dataset.xc)); };
@@ -1654,9 +1717,9 @@ function formCat(id) {
   modal({
     title: id ? 'Editar extra del catálogo' : 'Nuevo extra',
     body: F.text('nombre', 'Nombre', z.nombre, 'full') + F.text('grupo', 'Grupo', z.grupo, 'list="grp"') + `<datalist id="grp">${grupos.map(g => `<option value="${esc(g)}">`).join('')}</datalist>` +
-      F.num('precio', 'Precio (ARS)', z.precio) + F.num('costo', 'Costo (ARS)', z.costo) + F.area('desc', 'Descripción / condiciones', z.desc) + F.chk('activo', 'Se ofrece actualmente', z.activo !== false),
+      F.num('precio', 'Precio (ARS)', z.precio) + F.num('costo', 'Costo (ARS)', z.costo) + F.sel('de', '¿A quién le corresponde la plata?', DUENO_OPC, id ? deExtra(z) : 'juan', 'full') + F.area('desc', 'Descripción / condiciones', z.desc) + F.chk('activo', 'Se ofrece actualmente', z.activo !== false),
     danger: id ? { label: 'Eliminar', confirm: '¿Eliminar del catálogo? Los eventos que ya lo tienen no cambian.', fn: () => DB.remove('extrasCat', id) } : null,
-    onSubmit: d => { if (!d.nombre) { toast('Falta el nombre.'); return false; } DB.save('extrasCat', { ...z, nombre: d.nombre, grupo: d.grupo, precio: num(d.precio), costo: numOrNull(d.costo), desc: d.desc, activo: d.activo, orden: z.orden ?? 99 }); },
+    onSubmit: d => { if (!d.nombre) { toast('Falta el nombre.'); return false; } DB.save('extrasCat', { ...z, nombre: d.nombre, grupo: d.grupo, de: d.de === 'catering' ? 'catering' : 'juan', precio: num(d.precio), costo: numOrNull(d.costo), desc: d.desc, activo: d.activo, orden: z.orden ?? 99 }); },
   });
 }
 
@@ -1697,12 +1760,12 @@ VIEWS.metricas = (anio) => {
   const act = eventosActivos();
   const rows = MESES.map((mn, i) => {
     const m = `${y}-${pad(i + 1)}`;
-    const r = { m, mn, reservasHechas: 0, eventos: 0, invitados: 0, cajaCub: 0, cajaIva: 0, cajaExt: 0, egresos: 0, costoExt: 0, devCub: 0, devExt: 0, devCosto: 0 };
+    const r = { m, mn, reservasHechas: 0, eventos: 0, invitados: 0, cajaCub: 0, cajaIva: 0, cajaExt: 0, cajaCat: 0, egresos: 0, costoExt: 0, devCub: 0, devExt: 0, devCosto: 0 };
     act.forEach(e => {
       if (e.estado === 'reservado' && ym(e.fechaContratacion) === m) r.reservasHechas++;
       const k = getCuenta(e);
       k.pagos.forEach(p => { if (ym(p.fecha) === m) { if (p.tipo === 'iva') r.cajaIva += num(p.monto); else r.cajaCub += num(p.monto); } });
-      (e.extras || []).forEach(l => (l.pagos || []).forEach(p => { if (ym(p.fecha) === m) r.cajaExt += num(p.monto); }));
+      cobrosExtras(e).forEach(p => { if (ym(p.fecha) === m) { if (p.de === 'catering') r.cajaCat += num(p.monto); else r.cajaExt += num(p.monto); } });
       if (e.estado === 'reservado' && ym(e.fecha) === m) {
         r.eventos++; const kc = calcCuenta(e), x = calcExtras(e);
         r.invitados += kc.facturar;
@@ -1712,7 +1775,7 @@ VIEWS.metricas = (anio) => {
     });
     Object.values(S.egresos).forEach(g => { if (ym(g.fecha) === m) r.egresos += num(g.monto); });
     r.costoExt = r.devCosto;
-    r.resultado = r.cajaCub + r.cajaExt - r.egresos - r.costoExt;
+    r.resultado = r.cajaCub + r.cajaCat + r.cajaExt - r.egresos - r.costoExt;
     return r;
   });
   const T = k => sum(rows, r => r[k]);
@@ -1743,16 +1806,16 @@ VIEWS.metricas = (anio) => {
   <div class="cards">
     <div class="card"><div class="k">Eventos ${y}</div><div class="v">${T('eventos')}</div></div>
     <div class="card"><div class="k">Reservas cerradas en ${y}</div><div class="v">${T('reservasHechas')}</div></div>
-    <div class="card good"><div class="k">Cobrado cubiertos</div><div class="v">${fmt$(T('cajaCub'))}</div></div>
-    <div class="card good"><div class="k">Cobrado extras</div><div class="v">${fmt$(T('cajaExt'))}</div></div>
+    <div class="card good"><div class="k">Cobrado Anibal (cubiertos + catering)</div><div class="v">${fmt$(T('cajaCub') + T('cajaCat'))}</div>${T('cajaCat') ? `<div class="small muted">Catering: ${fmt$(T('cajaCat'))}</div>` : ''}</div>
+    <div class="card good"><div class="k">Cobrado Juan (extras)</div><div class="v">${fmt$(T('cajaExt'))}</div></div>
     <div class="card bad"><div class="k">Egresos + costo extras</div><div class="v">${fmt$(T('egresos') + T('costoExt'))}</div></div>
     <div class="card ${T('resultado') >= 0 ? 'good' : 'bad'}"><div class="k">Resultado de caja</div><div class="v">${fmt$(T('resultado'))}</div></div>
   </div>
   <div class="panel tbl-wrap"><h2>Caja: lo que entró y salió cada mes</h2>
   <p class="small muted" style="margin-top:-4px">Ingresos por fecha de cobro. <b>Tocá un mes para ver de qué cliente y evento vino cada cobro.</b> Costo de extras en el mes del evento. Los pesos son nominales: con inflación, comparar meses lejanos exagera el crecimiento.</p>
-  <table><thead><tr><th>Mes</th><th class="num">Reservas cerradas</th><th class="num">Eventos</th><th class="num">Cobrado cubiertos</th><th class="num">Cobrado extras</th><th class="num">Egresos</th><th class="num">Costo extras</th><th class="num">Resultado</th></tr></thead><tbody>
-  ${rows.map(r => `<tr class="click" data-mes="${r.m}" title="Ver el detalle de lo cobrado en ${r.mn}"><td class="nowrap">${r.mn} <span class="small muted">›</span></td><td class="num">${r.reservasHechas || ''}</td><td class="num"><span style="display:inline-block;height:8px;background:var(--gold-2);border-radius:4px;width:${r.eventos / maxEv * 50}px;margin-right:6px"></span>${r.eventos || ''}</td><td class="num">${r.cajaCub ? fmt$(r.cajaCub) : ''}</td><td class="num">${r.cajaExt ? fmt$(r.cajaExt) : ''}</td><td class="num">${r.egresos ? fmt$(r.egresos) : ''}</td><td class="num">${r.costoExt ? fmt$(r.costoExt) : ''}</td><td class="num" style="color:${r.resultado < 0 ? 'var(--rojo)' : 'inherit'}">${r.resultado ? fmt$(r.resultado) : ''}</td></tr>`).join('')}
-  </tbody><tfoot><tr><td>Total</td><td class="num">${T('reservasHechas')}</td><td class="num">${T('eventos')}</td><td class="num">${fmt$(T('cajaCub'))}</td><td class="num">${fmt$(T('cajaExt'))}</td><td class="num">${fmt$(T('egresos'))}</td><td class="num">${fmt$(T('costoExt'))}</td><td class="num">${fmt$(T('resultado'))}</td></tr></tfoot></table>
+  <table><thead><tr><th>Mes</th><th class="num">Reservas cerradas</th><th class="num">Eventos</th><th class="num">Cobrado cubiertos</th><th class="num">Cobrado catering</th><th class="num">Cobrado extras (Juan)</th><th class="num">Egresos</th><th class="num">Costo extras</th><th class="num">Resultado</th></tr></thead><tbody>
+  ${rows.map(r => `<tr class="click" data-mes="${r.m}" title="Ver el detalle de lo cobrado en ${r.mn}"><td class="nowrap">${r.mn} <span class="small muted">›</span></td><td class="num">${r.reservasHechas || ''}</td><td class="num"><span style="display:inline-block;height:8px;background:var(--gold-2);border-radius:4px;width:${r.eventos / maxEv * 50}px;margin-right:6px"></span>${r.eventos || ''}</td><td class="num">${r.cajaCub ? fmt$(r.cajaCub) : ''}</td><td class="num">${r.cajaCat ? fmt$(r.cajaCat) : ''}</td><td class="num">${r.cajaExt ? fmt$(r.cajaExt) : ''}</td><td class="num">${r.egresos ? fmt$(r.egresos) : ''}</td><td class="num">${r.costoExt ? fmt$(r.costoExt) : ''}</td><td class="num" style="color:${r.resultado < 0 ? 'var(--rojo)' : 'inherit'}">${r.resultado ? fmt$(r.resultado) : ''}</td></tr>`).join('')}
+  </tbody><tfoot><tr><td>Total</td><td class="num">${T('reservasHechas')}</td><td class="num">${T('eventos')}</td><td class="num">${fmt$(T('cajaCub'))}</td><td class="num">${fmt$(T('cajaCat'))}</td><td class="num">${fmt$(T('cajaExt'))}</td><td class="num">${fmt$(T('egresos'))}</td><td class="num">${fmt$(T('costoExt'))}</td><td class="num">${fmt$(T('resultado'))}</td></tr></tfoot></table>
   ${T('cajaIva') ? `<p class="small muted">IVA cobrado en el año (no incluido arriba): ${fmt$(T('cajaIva'))}</p>` : ''}</div>
 
   <div class="panel tbl-wrap"><h2>Por evento: lo que factura cada mes</h2>
@@ -1788,7 +1851,7 @@ function cobrosDelMes(m) {
   eventosActivos().forEach(e => {
     const c = nombreCli(cli(e.clienteId)), k = getCuenta(e);
     k.pagos.forEach(p => { if (ym(p.fecha) === m) out.push({ fecha: p.fecha, e, cliente: c, concepto: p.tipo === 'iva' ? 'IVA' : p.sena ? 'Seña' : 'Cubiertos', medio: medioTxt(p), monto: num(p.monto), iva: p.tipo === 'iva', nota: p.nota || '' }); });
-    (e.extras || []).forEach(l => (l.pagos || []).forEach(p => { if (ym(p.fecha) === m) out.push({ fecha: p.fecha, e, cliente: c, concepto: 'Extra: ' + (l.nombre || ''), medio: medioTxt(p), monto: num(p.monto), iva: false, nota: p.nota || '' }); }));
+    cobrosExtras(e).forEach(p => { if (ym(p.fecha) === m) out.push({ fecha: p.fecha, e, cliente: c, concepto: p.concepto + ` (${DUENOS[p.de]})`, medio: medioTxt(p), monto: num(p.monto), iva: false, nota: p.nota || '' }); });
   });
   return out.sort((a, b) => a.fecha.localeCompare(b.fecha) || a.cliente.localeCompare(b.cliente));
 }
@@ -1893,7 +1956,7 @@ VIEWS.imprimir = id => {
   const e = ev(id); if (!e) return '<p>Evento no encontrado.</p>';
   const c = cli(e.clienteId), k = calcCuenta(e), x = calcExtras(e), o = PRINT_OPTS;
   const salCub = o.cub && o.sal;   // sin saldo: los cubiertos pendientes se muestran en cantidad, no en pesos
-  const tot = (salCub ? k.montoPendiente + k.ivaPendiente : 0) + (o.ext ? Math.max(0, x.saldo) : 0);
+  const tot = (salCub ? k.montoPendiente + k.ivaPendiente : 0) + (o.ext ? x.pendiente : 0);
   const cubPend = o.cub && !o.sal && k.pendientes > 0;
   return `<div class="no-print print-opts"><a href="#/evento/${id}">← Volver al evento</a>
     <label class="chk"><input type="checkbox" data-po="cub" ${o.cub ? 'checked' : ''}> Cubiertos</label>
@@ -1932,7 +1995,7 @@ VIEWS.imprimir = id => {
       ${x.lines.map(l => `<tr><td>${esc(l.nombre)}</td><td class="num">${l.cant}</td><td class="num">${l.regalo ? 'Obsequio' : fmt$(l.total)}</td><td class="num">${l.pagado ? fmt$(l.pagado) : '—'}</td><td class="num">${l.regalo ? '—' : fmt$(l.saldo)}</td></tr>`).join('')}
       </tbody><tfoot><tr><td colspan="2">Total adicionales</td><td class="num">${fmt$(x.total)}</td><td class="num">${fmt$(x.pagado)}</td><td class="num">${fmt$(x.saldo)}</td></tr></tfoot></table>` : ''}
 
-    ${o.sal || !o.cub || (o.ext && x.saldo > 0) ? `<div class="tot" style="margin-top:16px"><table><tbody><tr><td style="font-size:1.05rem"><b>${cubPend ? 'Total pendiente en pesos (adicionales)' : 'Total pendiente'}</b></td><td class="num" style="font-size:1.05rem"><b>${fmt$(tot)}</b></td></tr>
+    ${o.sal || !o.cub || (o.ext && x.pendiente > 0) ? `<div class="tot" style="margin-top:16px"><table><tbody><tr><td style="font-size:1.05rem"><b>${cubPend ? 'Total pendiente en pesos (adicionales)' : 'Total pendiente'}</b></td><td class="num" style="font-size:1.05rem"><b>${fmt$(tot)}</b></td></tr>
       ${cubPend ? `<tr><td>Más cubiertos pendientes</td><td class="num">${fmtN(k.pendientes)}</td></tr>` : ''}</tbody></table></div>` : ''}
     <div class="foot">Salón Dorado · Villa Urquiza, Ciudad Autónoma de Buenos Aires</div>
   </div>`;
@@ -2531,7 +2594,7 @@ function exportarMovimientos() {
   Object.values(S.eventos).forEach(e => {
     const c = nombreCli(cli(e.clienteId)), k = calcCuenta(e);
     k.pagos.forEach(p => pagos.push([fmtD(p.fecha), c, fmtD(e.fecha), p.tipo === 'iva' ? 'IVA' : p.sena ? 'Seña cubiertos' : 'Cubiertos', medioTxt(p), num(p.monto), p.tipo === 'iva' ? '' : num(p.valor), p.tipo === 'iva' ? '' : p.cubiertos, p.nota || '']));
-    (e.extras || []).forEach(l => (l.pagos || []).forEach(p => pagos.push([fmtD(p.fecha), c, fmtD(e.fecha), 'Extra: ' + l.nombre, medioTxt(p), num(p.monto), '', '', p.nota || ''])));
+    cobrosExtras(e).forEach(p => pagos.push([fmtD(p.fecha), c, fmtD(e.fecha), p.concepto + ` (${DUENOS[p.de]})`, medioTxt(p), num(p.monto), '', '', p.nota || '']));
   });
   pagos.sort((a, b) => a[0].split('/').reverse().join('').localeCompare(b[0].split('/').reverse().join('')));
   const eg = Object.values(S.egresos).sort((a, b) => a.fecha.localeCompare(b.fecha)).map(g => [fmtD(g.fecha), g.categoria, g.detalle || '', num(g.monto)]);
