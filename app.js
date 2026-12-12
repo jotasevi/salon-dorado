@@ -873,10 +873,14 @@ async function descargarPDF(nombre, hoja) {
   let blob;
   try { blob = hojaAPdf(src); } catch (err) { console.error(err); toast('No se pudo armar el PDF. Probá con Imprimir → Guardar como PDF.'); return; }
   const tactil = (navigator.maxTouchPoints || 0) > 1 || /Android|iPhone|iPad|iPod|Mobile/i.test(navigator.userAgent);
-  try {
-    const f = new File([blob], file, { type: 'application/pdf' });
-    if (tactil && navigator.canShare && navigator.canShare({ files: [f] })) { await navigator.share({ files: [f], title: file }); return; }
-  } catch (err) { if (err && err.name === 'AbortError') return; console.warn(err); }
+  // solo el archivo, sin title ni text: WhatsApp (sobre todo en iPhone) da error si recibe el PDF junto con un texto
+  let f = null;
+  try { f = new File([blob], file, { type: 'application/pdf' }); } catch (err) { console.warn(err); }
+  if (f && tactil && navigator.canShare && navigator.canShare({ files: [f] })) {
+    try { await navigator.share({ files: [f] }); }
+    catch (err) { if (!err || err.name !== 'AbortError') { console.warn(err); toast('Si el PDF no llegó, probá de nuevo o elegí "Guardar en Archivos".'); } }
+    return;   // si se abrió el menú de compartir, no se descarga además una copia
+  }
   download(blob, file);
   if (tactil) toast('PDF descargado: buscalo en Descargas / Archivos.');
 }
