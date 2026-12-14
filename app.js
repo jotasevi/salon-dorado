@@ -1962,6 +1962,7 @@ VIEWS.imprimir = id => {
   const salCub = o.cub && o.sal;   // sin saldo: los cubiertos pendientes se muestran en cantidad, no en pesos
   const tot = (salCub ? k.montoPendiente + k.ivaPendiente : 0) + (o.ext ? x.pendiente : 0);
   const cubPend = o.cub && !o.sal && k.pendientes > 0;
+  const minCto = minimoContrato(e);
   return `<div class="no-print print-opts"><a href="#/evento/${id}">← Volver al evento</a>
     <label class="chk"><input type="checkbox" data-po="cub" ${o.cub ? 'checked' : ''}> Cubiertos</label>
     <label class="chk"><input type="checkbox" data-po="mes" ${o.mes ? 'checked' : ''}> Detalle mes a mes</label>
@@ -1977,7 +1978,7 @@ VIEWS.imprimir = id => {
     </tbody></table>
     ${o.cub ? `<h2>Cubiertos</h2>
     <table><tbody>
-      ${num(k.c.minimo) ? `<tr><td>Mínimo de cubiertos contratados <span style="color:#777">(según el día y requisitos por contrato)</span></td><td class="num">${fmtN(num(k.c.minimo))}</td></tr>` : ''}
+      ${minCto ? `<tr><td>Mínimo de cubiertos contratados</td><td class="num">${fmtN(minCto)}</td></tr>` : ''}
       <tr><td>Cubiertos ${k.c.final.confirmado ? 'finales' : 'contratados'}</td><td class="num">${fmtN(k.facturar)}${k.c.final.confirmado ? ` <span style="color:#777">(${num(k.c.final.adultos)} adultos + ${num(k.c.final.ninos)} niños de 4 a 10 años a ½)</span>` : ''}</td></tr>
       <tr><td>Cubiertos abonados (valor congelado)</td><td class="num">${fmtN(k.pagados)}</td></tr>
       <tr><td>Cubiertos pendientes</td><td class="num">${fmtN(Math.max(0, k.pendientes))}</td></tr>
@@ -2367,6 +2368,8 @@ function contratoAuto(e) {
     invitados: e.invitados ? String(e.invitados) : '', minimo: String(num(cu.minimo) || ''), tel: fmtTel(c.celular) || '',
   };
 }
+// mínimo de cubiertos acordado: el que quedó guardado en el contrato; si no se guardó contrato, el de las condiciones del evento
+const minimoContrato = e => { const g = e.contrato || {}; return num(g.minimo !== undefined && g.minimo !== '' ? g.minimo : (e.cuenta || {}).minimo); };
 function contratoDatos(e) {
   if (CT_DRAFT && CT_DRAFT.id === e.id) return CT_DRAFT.datos;
   const auto = contratoAuto(e), g = e.contrato || {};
