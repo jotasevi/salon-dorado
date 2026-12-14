@@ -1977,6 +1977,7 @@ VIEWS.imprimir = id => {
     </tbody></table>
     ${o.cub ? `<h2>Cubiertos</h2>
     <table><tbody>
+      ${num(k.c.minimo) ? `<tr><td>Mínimo de cubiertos contratados <span style="color:#777">(según el día y requisitos por contrato)</span></td><td class="num">${fmtN(num(k.c.minimo))}</td></tr>` : ''}
       <tr><td>Cubiertos ${k.c.final.confirmado ? 'finales' : 'contratados'}</td><td class="num">${fmtN(k.facturar)}${k.c.final.confirmado ? ` <span style="color:#777">(${num(k.c.final.adultos)} adultos + ${num(k.c.final.ninos)} niños de 4 a 10 años a ½)</span>` : ''}</td></tr>
       <tr><td>Cubiertos abonados (valor congelado)</td><td class="num">${fmtN(k.pagados)}</td></tr>
       <tr><td>Cubiertos pendientes</td><td class="num">${fmtN(Math.max(0, k.pendientes))}</td></tr>
