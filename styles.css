@@ -231,8 +231,8 @@ main,.grid2>*,.grid3>*,.panel{min-width:0}
 .tm-print .tm-esc{width:30%;border-bottom:1px solid #ccc}
 @media print{.timing-doc{padding-top:10px}}
 
-/* contrato: 16px en el PDF (800px de ancho) y 14px al imprimir (703px) quedan del mismo tamaño en el papel; entra en 2 hojas */
-.contrato-doc{font-size:16px;line-height:1.65;text-align:justify}
+/* contrato: 15.5px en el PDF (800px de ancho) y 13.5px al imprimir (703px) quedan del mismo tamaño en el papel; entra en 2 hojas */
+.contrato-doc{font-size:15.5px;line-height:1.65;text-align:justify}
 .contrato-doc p{margin:0 0 10px}
 .contrato-doc h3{font-size:1em;margin:14px 0 4px;color:#222;text-decoration:underline}
 .contrato-doc .ct-logo{text-align:center;margin-bottom:14px}
@@ -243,7 +243,7 @@ main,.grid2>*,.grid3>*,.panel{min-width:0}
 .contrato-doc .ct-firmas{display:grid;grid-template-columns:1fr 1fr;gap:60px;margin-top:70px;text-align:center;font-weight:600}
 .contrato-doc .ct-linea{border-top:1px solid #333;margin-bottom:6px}
 .contrato-doc .ct-acl{font-weight:400;font-size:.9em;color:#555;margin-top:4px;text-align:left}
-@media print{.contrato-doc{font-size:14px;line-height:1.65}}
+@media print{.contrato-doc{font-size:13.5px;line-height:1.65}}
 
 /* hojas para imprimir: cómo se ven en el celular (solo en pantalla; el PDF y la impresión usan el ancho de A4) */
 @media screen and (max-width:700px){
