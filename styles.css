@@ -342,3 +342,11 @@ html[data-theme="dark"] .inv-edad.joven{background:#1d3347;color:#9cc4ea;border-
 .inv-edad.bebe{background:#fbeef4;color:#a8406f;border-color:#efc6d8}
 html[data-theme="dark"] .inv-edad.nino{background:#22351c;color:#a6d494;border-color:#3b5a31}
 html[data-theme="dark"] .inv-edad.bebe{background:#3a2130;color:#eba9c7;border-color:#5e3349}
+
+/* tablas con botones (pagos y extras): en el celular la última columna queda fija a la derecha, siempre a la vista */
+@media screen and (max-width:900px){
+  .tbl-acc tbody td:last-child{position:sticky;right:0;background:var(--panel);box-shadow:-6px 0 8px -6px rgba(0,0,0,.25)}
+  .tbl-acc tbody td:last-child .btn-sm{display:block;width:100%;margin:3px 0}
+}
+@media (max-width:900px){ dialog .fgrid>*{min-width:0} #xPagos{overflow-x:auto} #xPagos th,#xPagos td{padding:.4em .3em} }
+@media (max-width:560px){ dialog form>.fgrid{grid-template-columns:minmax(0,1fr)} }
