@@ -725,7 +725,9 @@ class MiniPDF {
     objs.forEach((o, i) => { offs.push(len); push(`${i + 1} 0 obj\n${o[0]}`); if (o[1]) push(o[1]); push(`${o[2] || ''}\nendobj\n`); });
     const xref = len;
     push(`xref\n0 ${objs.length + 1}\n0000000000 65535 f \n${offs.map(o => String(o).padStart(10, '0') + ' 00000 n \n').join('')}trailer\n<< /Size ${objs.length + 1} /Root ${catId} 0 R >>\nstartxref\n${xref}\n%%EOF`);
-    return new Blob(parts, { type: 'application/pdf' });
+    // un solo bloque de bytes (no cientos de pedacitos): más seguro al compartir desde el celular
+    const todo = new Uint8Array(len); let pos = 0; parts.forEach(u => { todo.set(u, pos); pos += u.length; });
+    return new Blob([todo], { type: 'application/pdf' });
   }
 }
 
@@ -874,11 +876,13 @@ async function descargarPDF(nombre, hoja) {
   try { blob = hojaAPdf(src); } catch (err) { console.error(err); toast('No se pudo armar el PDF. Probá con Imprimir → Guardar como PDF.'); return; }
   const tactil = (navigator.maxTouchPoints || 0) > 1 || /Android|iPhone|iPad|iPod|Mobile/i.test(navigator.userAgent);
   // solo el archivo, sin title ni text: WhatsApp (sobre todo en iPhone) da error si recibe el PDF junto con un texto
+  // y con nombre simple (sin acentos, "·" ni otros símbolos), que algunas apps no aceptan
+  const simple = file.normalize('NFD').replace(/[\u0300-\u036f]/g, '').replace(/[^A-Za-z0-9 ._-]+/g, ' ').replace(/ +/g, ' ').replace(/ \.pdf$/, '.pdf').trim();
   let f = null;
-  try { f = new File([blob], file, { type: 'application/pdf' }); } catch (err) { console.warn(err); }
+  try { f = descargarPDF.ultimo = new File([blob], simple, { type: 'application/pdf' }); } catch (err) { console.warn(err); }
   if (f && tactil && navigator.canShare && navigator.canShare({ files: [f] })) {
     try { await navigator.share({ files: [f] }); }
-    catch (err) { if (!err || err.name !== 'AbortError') { console.warn(err); toast('Si el PDF no llegó, probá de nuevo o elegí "Guardar en Archivos".'); } }
+    catch (err) { if (!err || err.name !== 'AbortError') { console.warn(err); toast('No se pudo compartir. Probá de nuevo y elegí "Guardar en Archivos"; después adjuntalo desde WhatsApp.'); } }
     return;   // si se abrió el menú de compartir, no se descarga además una copia
   }
   download(blob, file);
