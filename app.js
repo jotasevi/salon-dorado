@@ -1990,6 +1990,10 @@ VIEWS.imprimir = id => {
   const tot = (salCub ? k.montoPendiente + k.ivaPendiente : 0) + (o.ext ? x.pendiente : 0);
   const cubPend = o.cub && !o.sal && k.pendientes > 0;
   const minCto = minimoContrato(e);
+  // saldos a favor del cliente (siempre se muestran, aunque "Saldo en pesos" esté apagado)
+  const favCub = k.pendientes > 0 ? k.credito : k.aFavor;
+  const favExt = sum(['juan', 'catering'], g => Math.max(0, -x.grupos[g].saldo));
+  const saldoX = v => v < 0 ? `${fmt$(-v)} a favor` : fmt$(v);
   return `<div class="no-print print-opts"><a href="#/evento/${id}">← Volver al evento</a>
     <label class="chk"><input type="checkbox" data-po="cub" ${o.cub ? 'checked' : ''}> Cubiertos</label>
     <label class="chk"><input type="checkbox" data-po="mes" ${o.mes ? 'checked' : ''}> Detalle mes a mes</label>
@@ -2009,6 +2013,7 @@ VIEWS.imprimir = id => {
       <tr><td>Cubiertos ${k.c.final.confirmado ? 'finales' : 'contratados'}</td><td class="num">${fmtN(k.facturar)}${k.c.final.confirmado ? ` <span style="color:#777">(${num(k.c.final.adultos)} adultos + ${num(k.c.final.ninos)} niños de 4 a 10 años a ½)</span>` : ''}</td></tr>
       <tr><td>Cubiertos abonados (valor congelado)</td><td class="num">${fmtN(k.pagados)}</td></tr>
       <tr><td>Cubiertos pendientes</td><td class="num">${fmtN(Math.max(0, k.pendientes))}</td></tr>
+      ${favCub > 0 ? `<tr><td><b>Saldo a favor en pesos</b>${k.pendientes > 0 ? ' <span style="color:#777">(se suma al próximo pago)</span>' : ''}</td><td class="num"><b>${fmt$(favCub)}</b></td></tr>` : ''}
       ${o.sal ? `<tr><td>Valor del cubierto al ${fmtD(todayISO())}</td><td class="num">${fmt$(k.valorHoy)}</td></tr>` : ''}
     </tbody></table>
     ${k.pagos.filter(p => p.tipo !== 'iva').length ? `<h3 style="margin-top:12px">Pagos recibidos</h3><table><thead><tr><th>Fecha</th><th>Concepto</th><th class="num">Importe</th><th class="num">Valor cubierto</th><th class="num">Cubiertos</th></tr></thead><tbody>
@@ -2016,17 +2021,18 @@ VIEWS.imprimir = id => {
       </tbody><tfoot><tr><td colspan="2">Total abonado</td><td class="num">${fmt$(k.montoCub)}</td><td></td><td class="num">${fmtN(k.pagados)}</td></tr></tfoot></table>` : ''}
     ${o.mes ? `<h3 style="margin-top:12px">Valor del cubierto mes a mes</h3><table><thead><tr><th>Mes</th><th class="num">Ajuste</th><th class="num">Valor cubierto</th></tr></thead><tbody>${k.meses.filter(r => r.mes <= ym(todayISO()) || r.i === 0).map(r => `<tr><td>${fmtYM(r.mes)}</td><td class="num">${r.i === 0 ? 'Valor inicial' : r.aplica ? (r.pct !== null ? fmtP(r.pct) : 'pendiente') : 'Sin ajuste'}</td><td class="num">${fmt$(r.valor)}</td></tr>`).join('')}</tbody></table>` : ''}
     <div class="tot" style="margin-top:10px"><table><tbody>
-      ${k.credito > 0 && k.pendientes > 0 ? `<tr><td>Saldo a favor en pesos</td><td class="num">${fmt$(k.credito)}</td></tr>` : ''}
+      ${k.credito > 0 && k.pendientes > 0 ? `<tr><td><b>Saldo a favor en pesos</b></td><td class="num"><b>${fmt$(k.credito)}</b></td></tr>` : ''}
       ${o.sal ? `<tr><td><b>Pendiente cubiertos (valor de hoy)</b></td><td class="num"><b>${fmt$(k.montoPendiente)}</b></td></tr>
       ${k.ivaOn ? `<tr><td>IVA ${fmtP(k.ivaPct)} (total ${fmt$(k.ivaTotal)}, abonado ${fmt$(k.montoIva)})</td><td class="num">${fmt$(k.ivaPendiente)}</td></tr>` : ''}`
       : `<tr><td><b>Cubiertos pendientes</b></td><td class="num"><b>${fmtN(Math.max(0, k.pendientes))}</b></td></tr>`}
-      ${k.aFavor > 0 && k.pendientes <= 0 ? `<tr><td>A favor del cliente</td><td class="num">${fmt$(k.aFavor)}</td></tr>` : ''}
+      ${k.aFavor > 0 && k.pendientes <= 0 ? `<tr><td><b>Saldo a favor en pesos</b></td><td class="num"><b>${fmt$(k.aFavor)}</b></td></tr>` : ''}
     </tbody></table></div>
     ${k.pendientes > 0 ? `<p style="color:#666;font-size:11px">Los cubiertos pendientes se actualizan según las condiciones contratadas. Los cubiertos abonados quedan congelados.${k.reservaSemana ? ` La semana del evento se abonan los últimos ${fmtN(Math.min(k.pendientes, k.reservaSemana))} cubiertos.` : ''}</p>` : ''}` : ''}
 
     ${o.ext && x.lines.length ? `<h2>Adicionales</h2><table><thead><tr><th>Concepto</th><th class="num">Cant.</th><th class="num">Importe</th><th class="num">Abonado</th><th class="num">Saldo</th></tr></thead><tbody>
-      ${x.lines.map(l => `<tr><td>${esc(l.nombre)}</td><td class="num">${l.cant}</td><td class="num">${l.regalo ? 'Obsequio' : fmt$(l.total)}</td><td class="num">${l.pagado ? fmt$(l.pagado) : '—'}</td><td class="num">${l.regalo ? '—' : fmt$(l.saldo)}</td></tr>`).join('')}
-      </tbody><tfoot><tr><td colspan="2">Total adicionales</td><td class="num">${fmt$(x.total)}</td><td class="num">${fmt$(x.pagado)}</td><td class="num">${fmt$(x.saldo)}</td></tr></tfoot></table>` : ''}
+      ${x.lines.map(l => `<tr><td>${esc(l.nombre)}</td><td class="num">${l.cant}</td><td class="num">${l.regalo ? 'Obsequio' : fmt$(l.total)}</td><td class="num">${l.pagado ? fmt$(l.pagado) : '—'}</td><td class="num">${l.regalo ? '—' : saldoX(l.saldo)}</td></tr>`).join('')}
+      </tbody><tfoot><tr><td colspan="2">Total adicionales</td><td class="num">${fmt$(x.total)}</td><td class="num">${fmt$(x.pagado)}</td><td class="num">${saldoX(x.saldo)}</td></tr></tfoot></table>
+    ${favExt > 0 ? `<div class="tot" style="margin-top:10px"><table><tbody><tr><td><b>Saldo a favor en adicionales</b></td><td class="num"><b>${fmt$(favExt)}</b></td></tr></tbody></table></div>` : ''}` : ''}
 
     ${o.sal || !o.cub || (o.ext && x.pendiente > 0) ? `<div class="tot" style="margin-top:16px"><table><tbody><tr><td style="font-size:1.05rem"><b>${cubPend ? 'Total pendiente en pesos (adicionales)' : 'Total pendiente'}</b></td><td class="num" style="font-size:1.05rem"><b>${fmt$(tot)}</b></td></tr>
       ${cubPend ? `<tr><td>Más cubiertos pendientes</td><td class="num">${fmtN(k.pendientes)}</td></tr>` : ''}</tbody></table></div>` : ''}
