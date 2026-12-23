@@ -1037,14 +1037,12 @@ VIEWS.inicio.after = () => {
 
 /* ---------- CALENDARIO ---------- */
 VIEWS.calendario = (anio) => {
-  const y0 = new Date().getFullYear();
-  const y = +(anio || y0);
-  const yearsData = [...new Set(Object.values(S.eventos).map(e => +e.fecha.slice(0, 4)))].filter(v => v < y0);
-  const years = [...new Set([...yearsData, ...aniosCalendario(), y])].sort();
+  const y = +(anio || anioInicial());
+  const years = [...new Set([...aniosVisibles(), y])].sort();
   const hoy = todayISO();
   const porFecha = {};
   eventosActivos().forEach(e => porFecha[e.fecha] = e);
-  let html = `<div class="top"><h1>Calendario ${y}</h1><div class="actions"><div class="year-tabs">${years.map(v => `<a href="#/calendario/${v}" class="${v === y ? 'on' : ''}">${v}</a>`).join('')}</div><button id="addAnio" title="Agrega el año siguiente con sus feriados">+ Agregar año</button></div></div>
+  let html = `<div class="top"><h1>Calendario ${y}</h1><div class="actions"><div class="year-tabs">${years.map(v => `<a href="#/calendario/${v}" class="${v === y ? 'on' : ''}">${v}</a>`).join('')}</div><button id="ocAnios" title="Elegir qué años se ven en el calendario">Ocultar años</button><button id="addAnio" title="Agrega el año siguiente con sus feriados">+ Agregar año</button></div></div>
   <div class="panel"><div class="panel-h"><div class="legend"><span><i style="background:var(--rojo)"></i>Reservado</span><span><i style="background:var(--amarillo)"></i>Pendiente de reserva</span><span><i style="background:var(--verde-soft);border:1px solid #9fcca5"></i>Disponible (vie, sáb, dom y feriados)</span><span><i style="background:var(--gris)"></i>Lunes a jueves</span><span><i style="background:#7d4f25;border-radius:50%;width:7px;height:7px"></i>Feriado</span></div>
   <div class="small muted">${countAnio(y)}</div></div><div class="cal">`;
   for (let m = 0; m < 12; m++) {
@@ -1075,6 +1073,33 @@ function aniosCalendario() {
   const y0 = new Date().getFullYear();
   return [...new Set([y0, y0 + 1, y0 + 2, ...(CONF().aniosExtra || []).map(Number)])].sort();
 }
+// todos los del calendario, sumando los años pasados que tienen eventos
+function aniosTodos() {
+  const y0 = new Date().getFullYear();
+  return [...new Set([...Object.values(S.eventos).map(e => +e.fecha.slice(0, 4)).filter(v => v && v < y0), ...aniosCalendario()])].sort();
+}
+// config/general.aniosOcultos: años que no se muestran en las pestañas del calendario (los datos no se tocan)
+const aniosVisibles = () => { const oc = (CONF().aniosOcultos || []).map(Number); return aniosTodos().filter(v => !oc.includes(v)); };
+// año con el que abre el calendario: el actual o, si está oculto, el siguiente visible
+function anioInicial() {
+  const y0 = new Date().getFullYear(), vis = aniosVisibles();
+  return vis.find(v => v >= y0) || vis[vis.length - 1] || y0;
+}
+function formOcultarAnios(y) {
+  const todos = aniosTodos(), vis = aniosVisibles(), hoy = todayISO();
+  modal({
+    title: 'Años del calendario',
+    body: F.hint('Destildá los años que no querés ver en el calendario. No se borra nada: los eventos, los pagos y las métricas siguen igual, y podés volver a tildarlos cuando quieras.') +
+      todos.map(v => { const n = eventosActivos().filter(e => e.fecha.startsWith(v + '-') && e.fecha >= hoy).length; return F.chk('y_' + v, v + (n ? ` · ${n === 1 ? 'queda 1 evento' : `quedan ${n} eventos`} por hacer` : ''), vis.includes(v), 'full'); }).join(''),
+    onSubmit: d => {
+      const ocultos = todos.filter(v => !d['y_' + v]);
+      if (ocultos.length === todos.length) { toast('Dejá al menos un año a la vista.'); return false; }
+      DB.save('config', { ...(S.config.general || clean(DEFAULT_CONFIG)), id: 'general', aniosOcultos: ocultos });
+      if (ocultos.includes(y)) go('calendario/' + anioInicial());
+      toast('Listo');
+    },
+  });
+}
 function formFeriadosAnio(y) {
   const c = CONF(), auto = feriadosAuto(y), quit = c.feriadosQuitados || [], nombres = c.feriadosNombres || {};
   const autoF = Object.keys(auto).sort();
@@ -1103,10 +1128,11 @@ function formFeriadosAnio(y) {
 }
 function countAnio(y) { const a = eventosActivos().filter(e => e.fecha.startsWith(y)); return `${a.filter(e => e.estado === 'reservado').length} reservados · ${a.filter(e => e.estado === 'pendiente').length} pendientes`; }
 VIEWS.calendario.after = (anio) => {
-  const y = +(anio || new Date().getFullYear());
+  const y = +(anio || anioInicial());
+  $('#ocAnios').onclick = () => formOcultarAnios(y);
   $('#addAnio').onclick = () => {
     const nuevo = Math.max(...aniosCalendario(), y) + 1, g = S.config.general || clean(DEFAULT_CONFIG);
-    DB.save('config', { ...g, id: 'general', aniosExtra: [...new Set([...(g.aniosExtra || []), nuevo])] }, true);
+    DB.save('config', { ...g, id: 'general', aniosExtra: [...new Set([...(g.aniosExtra || []), nuevo])], aniosOcultos: (g.aniosOcultos || []).filter(v => +v !== nuevo) }, true);
     toast('Se agregó ' + nuevo + ' con sus feriados'); go('calendario/' + nuevo);
   };
   $('#edFerAnio').onclick = () => formFeriadosAnio(y);
